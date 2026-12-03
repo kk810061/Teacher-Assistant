@@ -118,3 +118,14 @@ def test_spread_across_sections():
             hit(5, section="2.3")]
     assert [h.id for h in spread_across_sections(hits, 3)] == ["s::1", "s::3", "s::5"]
     assert [h.id for h in spread_across_sections(hits, 4)] == ["s::1", "s::3", "s::5", "s::2"]
+
+
+def test_short_maths_question_gets_lower_cutoff():
+    # "What is a ray?" embeds weakly (~0.6) but names a maths term, so it is answered...
+    ray = make([hit(1, sim=0.6)], min_sim=0.7).respond(ChatRequest(message="What is a ray?"))
+    assert ray.grounded
+    # ...while an off-topic question at the same score is still refused.
+    off = make([hit(1, sim=0.6)], min_sim=0.7).respond(ChatRequest(message="Explain the water cycle"))
+    assert not off.grounded and off.answer == NOT_FOUND
+    # Below the lower bar even a maths term is refused.
+    assert not make([hit(1, sim=0.5)], min_sim=0.7).respond(ChatRequest(message="What is a ray?")).grounded

@@ -7,9 +7,13 @@ added as a second page later, via st.navigation.)
 The class/chapter picker lives in the sidebar; phones fold the sidebar away, so the current
 choice is also shown as a line above the chat.
 """
+import html
+import re
+
 import streamlit as st
 
 import api_client
+import chat_store
 
 st.set_page_config(page_title="Maths Teaching Assistant", page_icon="📘", layout="centered")
 
@@ -27,6 +31,15 @@ st.markdown(
     /* Dropdowns are pick-only (no typing): show a hand pointer, not a text cursor */
     [data-testid="stSelectbox"] input, [data-testid="stSelectbox"] [data-baseweb="select"] > div {
       cursor: pointer !important; caret-color: transparent; }
+    /* Citation markers [n] and the compact sources list */
+    .cite { color: #4ea8ff; font-weight: 600; }
+    .src { font-size: 0.85rem; line-height: 1.35; margin: 0 0 0.6rem 0; }
+    .src .snip { opacity: 0.7; }
+    /* Chat history list: left-aligned titles, one line each */
+    [class*="st-key-open_"] button { justify-content: flex-start; }
+    [class*="st-key-open_"] button > div, [class*="st-key-open_"] button span { width: 100%; justify-content: flex-start; }
+    [class*="st-key-open_"] button p { text-align: left; white-space: nowrap; overflow: hidden;
+      text-overflow: ellipsis; }
     /* Long maths lines and tables scroll sideways instead of overflowing the screen */
     [data-testid="stChatMessage"] .katex-display, [data-testid="stChatMessage"] table {
       overflow-x: auto; overflow-y: hidden; display: block; }
@@ -35,8 +48,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-if "messages" not in st.session_state:
-    st.session_state.messages = []  # [{role, content, citations?}]
+chat_store._state()  # messages, saved chats, open chat id
 
 
 @st.cache_data(ttl=300, show_spinner="Loading the textbooks…")
@@ -92,11 +104,11 @@ with st.sidebar:
     )
     chosen = st.session_state.get("chapter_choice")
     if chosen in by_key and by_key[chosen]["sections"]:
-        st.markdown("**Topics in this chapter**")
-        st.markdown("\n".join(f"- {s}" for s in by_key[chosen]["sections"]))  # one per line
-    if st.session_state.messages and st.button("New chat", use_container_width=True):
-        st.session_state.messages = []
-        st.rerun()
+        sections = by_key[chosen]["sections"]
+        with st.expander(f"Topics in this chapter ({len(sections)})"):  # folded: keeps chats in view
+            st.markdown("\n".join(f"- {s}" for s in sections))  # one per line
+    st.divider()
+    history_box = st.container()  # filled at the end of the run, after any new message is saved
 
 # On phones the sidebar is folded away, so show the current choice above the chat.
 st.caption(f"📘 Textbook: **{current_scope_label()}** · change it in the sidebar")
@@ -108,35 +120,80 @@ chapter = chapter if grade and chapter in by_key else None
 
 
 # ---- chat ---------------------------------------------------------------------
+SNIPPET_CHARS = 160
+_CITE = re.compile(r"\[(\d{1,2})\]")
+
+
+def show_answer(text: str):
+    """Markdown answer with citation markers like [2] shown in blue."""
+    # The answer is model output: neutralise anything tag-like, but keep maths such as x < 5.
+    safe = re.sub(r"<(?=[A-Za-z/!?])", "&lt;", text)
+    st.markdown(_CITE.sub(r'<span class="cite">[\1]</span>', safe), unsafe_allow_html=True)
+
+
 def render_sources(citations: list[dict]):
+    """Compact list: one line per source (number, place in the book) and a short snippet."""
     if not citations:
         return
     with st.expander(f"Textbook sources ({len(citations)})"):
         for c in citations:
-            st.markdown(f"**[{c['n']}] {c['label']}**")
-            excerpt = c["text"][:1200] + ("…" if len(c["text"]) > 1200 else "")
-            st.caption(excerpt.replace("\n", "  \n"))  # wraps on small screens, unlike st.text
+            snippet = " ".join(c["text"].split())
+            if len(snippet) > SNIPPET_CHARS:
+                snippet = snippet[:SNIPPET_CHARS].rsplit(" ", 1)[0] + "…"
+            snippet = html.escape(snippet)
+            st.markdown(
+                f'<div class="src"><span class="cite">[{c["n"]}]</span> '
+                f'<b>{html.escape(c["label"])}</b><br><span class="snip">{snippet}</span></div>',
+                unsafe_allow_html=True,
+            )
 
 
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
-        st.markdown(msg["content"])
+        if msg["role"] == "assistant":
+            show_answer(msg["content"])
+        else:
+            st.markdown(msg["content"])
         render_sources(msg.get("citations", []))
 
 if prompt := st.chat_input("Ask a doubt, or ask for questions…"):
     with st.chat_message("user"):
         st.markdown(prompt)
     history = [{"role": m["role"], "content": m["content"]} for m in st.session_state.messages]
+    res = None
     with st.chat_message("assistant"):
         with st.spinner("Reading the textbook…"):
             try:
                 res = api_client.rag_chat(prompt, history, grade=grade, chapter=chapter)
             except api_client.BackendError as exc:
-                st.error(str(exc))
-                st.stop()
-        st.markdown(res["answer"])
-        render_sources(res["citations"])
-    st.session_state.messages += [
-        {"role": "user", "content": prompt},
-        {"role": "assistant", "content": res["answer"], "citations": res["citations"]},
-    ]
+                st.error(str(exc))  # not saved; the sidebar below still renders
+        if res:
+            show_answer(res["answer"])
+            render_sources(res["citations"])
+    if res:
+        st.session_state.messages += [
+            {"role": "user", "content": prompt},
+            {"role": "assistant", "content": res["answer"], "citations": res["citations"]},
+        ]
+
+
+# ---- chat history (lower part of the sidebar) ----------------------------------------
+chat_store.save_current(grade, chapter)
+with history_box:
+    st.subheader("🕘 Chats")
+    st.button("New chat", icon=":material/add:", on_click=chat_store.new_chat, width="stretch",
+              disabled=not st.session_state.messages)
+    chats = chat_store.recent()
+    if not chats:
+        st.caption("Your chats are saved in this browser and will appear here.")
+    for c in chats:
+        with st.container(horizontal=True, wrap=False, gap="small", vertical_alignment="center"):
+            st.button(c["title"], key=f"open_{c['id']}", on_click=chat_store.open_chat,
+                      args=(c["id"],), width="stretch",
+                      type="secondary" if c["id"] == st.session_state.current_chat else "tertiary")
+            st.button("", icon=":material/delete:", key=f"del_{c['id']}", help="Delete this chat",
+                      on_click=chat_store.delete_chat, args=(c["id"],), type="tertiary")
+    if chats:
+        st.caption("Saved in this browser only.")
+
+chat_store.sync()

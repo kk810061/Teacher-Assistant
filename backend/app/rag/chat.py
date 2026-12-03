@@ -11,6 +11,7 @@ from ..config import get_settings
 from ..llm.base import Message
 from ..llm.router import LLMRouter
 from .store import Hit
+from .topic_terms import build_vocab, names_maths_term
 
 log = logging.getLogger(__name__)
 
@@ -77,8 +78,8 @@ numbered textbook excerpts provided. Work out from the teacher's message what th
    - Case-study questions: a short real-life passage or situation, then 3-4 sub-questions about it.
    - MCQs: four options (a)-(d), one correct.
    - Do NOT include answers, solutions or an answer key unless the teacher's message asks for
-     them (e.g. "with answers", "answer key", "solutions"). End instead with one short line
-     offering them.
+     them (e.g. "with answers", "answer key", "solutions"). End instead with one short question
+     offering them (just the question, no label such as "Offer:").
 
 Rules for both:
 - Use only the excerpts. If they don't cover the request, say so plainly; don't use outside knowledge.
@@ -153,6 +154,16 @@ class SyllabusChat:
         self.embedder = embedder
         self.top_k = top_k or s.rag_top_k
         self.min_similarity = s.rag_min_similarity if min_similarity is None else min_similarity
+        self.term_min_similarity = min(s.rag_term_min_similarity, self.min_similarity)
+        self._vocab: set[str] | None = None
+
+    @property
+    def vocab(self) -> set[str]:
+        """Maths words (built once from the book catalogue) for the short-question check."""
+        if self._vocab is None:
+            catalog = self.store.catalog() if hasattr(self.store, "catalog") else []
+            self._vocab = build_vocab(catalog)
+        return self._vocab
 
     def condense(self, req: ChatRequest) -> str:
         if not req.history:
@@ -180,7 +191,10 @@ class SyllabusChat:
             pool = self.store.query(emb, CHAPTER_POOL, grade=grade or None, chapter=chapter)
             return spread_across_sections(pool, max(self.top_k, CHAPTER_K))
         hits = self.store.query(emb, self.top_k, grade=grade or None)
-        return [h for h in hits if h.similarity >= self.min_similarity]
+        # Short questions embed weakly, so one that names a maths term gets a lower bar.
+        cutoff = (self.term_min_similarity if names_maths_term(query, self.vocab)
+                  else self.min_similarity)
+        return [h for h in hits if h.similarity >= cutoff]
 
     def respond(self, req: ChatRequest) -> ChatResponse:
         query = self.condense(req)

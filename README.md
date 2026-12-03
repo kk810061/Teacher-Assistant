@@ -83,7 +83,7 @@ What to expect: the app sleeps after 12 hours without visitors and wakes on the 
 .venv\Scripts\python -m pytest
 ```
 
-`backend/data/eval/questions.jsonl` holds 20 student-style questions across the three classes (`{"question": "...", "grade": "7", "chapter": "2.3", "page": 50}`; `chapter`/`page` optional). From `backend/`: `..\.venv\Scripts\python -m app.rag.evaluate`. It reports hit@k and MRR with no LLM calls; rerun it after changing chunking, the embedding model, `RAG_TOP_K` or `RAG_MIN_SIMILARITY`. Current baseline: hit@3 = 1.0, with or without the class filter. `RAG_MIN_SIMILARITY=0.68` sits between the weakest on-topic match (0.74) and the strongest off-topic one (0.65).
+`backend/data/eval/questions.jsonl` holds 20 student-style questions across the three classes (`{"question": "...", "grade": "7", "chapter": "2.3", "page": 50}`; `chapter`/`page` optional). From `backend/`: `..\.venv\Scripts\python -m app.rag.evaluate`. It reports hit@k and MRR with no LLM calls; rerun it after changing chunking, the embedding model, `RAG_TOP_K` or `RAG_MIN_SIMILARITY`. Current baseline: hit@3 = 1.0, with or without the class filter. Relevance check (used when no chapter is chosen): a question is answered if its best match scores at least `RAG_MIN_SIMILARITY=0.70`, or at least `RAG_TERM_MIN_SIMILARITY=0.55` when it names a maths term (`backend/app/rag/topic_terms.py`: common school-maths words plus words from the books' chapter and section titles). Very short questions such as "What is a ray?" score only ~0.58–0.70, overlapping off-topic ones, so the maths-term check is what separates them: on 30 short maths and 30 off-topic test questions it accepts all of the first and none of the second.
 
 ## Privacy note
 

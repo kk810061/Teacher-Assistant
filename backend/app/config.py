@@ -40,7 +40,11 @@ class Settings(BaseSettings):
     # RAG
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     rag_top_k: int = 5
-    rag_min_similarity: float = 0.68  # tuned on the Class 6-8 Maths eval (on-topic >= 0.74, off-topic <= 0.65)
+    # Relevance cut-offs (used when no chapter is chosen), tuned on the Class 6-8 Maths books:
+    # a question passes at rag_min_similarity, or at rag_term_min_similarity if it names a
+    # maths term (rescues short questions like "What is a ray?", which embed weakly).
+    rag_min_similarity: float = 0.70
+    rag_term_min_similarity: float = 0.55
     rag_collection: str = "syllabus"
     chunk_max_words: int = 450
     chunk_overlap_words: int = 70
