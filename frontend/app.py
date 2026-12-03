@@ -8,7 +8,7 @@ st.set_page_config(page_title="Exam & Syllabus Assistant", page_icon="📘", lay
 st.title("Exam & Syllabus Assistant")
 st.write(
     "Use the sidebar to open a tool:\n\n"
-    "- **Syllabus Chat**: ask questions about the syllabus and get answers with unit/page "
+    "- **Syllabus Chat**: ask questions about the Maths textbooks (Classes 6–8) and get answers with chapter/page "
     "sources, or generate practice questions on a topic.\n"
     "- **Question Paper** *(coming next)*: turn photos of question pages into a formatted Word paper."
 )

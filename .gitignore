@@ -5,5 +5,7 @@ __pycache__/
 .env
 backend/data/chroma/
 backend/data/cache/
-backend/data/syllabus/*.pdf
+backend/data/syllabus/**
+!backend/data/syllabus/**/
+!backend/data/syllabus/**/book.json
 *.log

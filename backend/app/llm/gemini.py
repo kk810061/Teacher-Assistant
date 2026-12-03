@@ -1,7 +1,24 @@
-"""Google Gemini provider (google-genai SDK)."""
+"""Google Gemini provider (google-genai SDK).
+
+Model settings accept a comma-separated list ("gemini-4-hydrogen,gemini-3.8-flash"):
+free-tier rate limits are per model, so on a rate limit / unavailable model the next
+one is tried before the router falls through to another provider.
+"""
 from __future__ import annotations
 
+import logging
+
 from .base import LLMError, Message, Provider, classify_exception
+
+log = logging.getLogger(__name__)
+
+# Errors that make the next model in the list worth trying: rate limit, overload,
+# or model not found / no longer served.
+_TRY_NEXT_MODEL = {404, 429, 500, 503}
+
+
+def parse_models(value: str) -> list[str]:
+    return [m.strip() for m in value.split(",") if m.strip()]
 
 
 class GeminiProvider(Provider):
@@ -16,8 +33,11 @@ class GeminiProvider(Provider):
         self._client = genai.Client(
             api_key=api_key, http_options=types.HttpOptions(timeout=int(timeout_s * 1000))
         )
-        self.text_model = text_model
-        self.vision_model = vision_model
+        self.text_models = parse_models(text_model)
+        self.vision_models = parse_models(vision_model)
+        if not self.text_models:
+            raise ValueError("GEMINI_TEXT_MODEL is empty")
+        self.last_model: str | None = None
 
     def generate_text(
         self, messages: list[Message], *, json_mode: bool = False, temperature: float = 0.2
@@ -34,13 +54,22 @@ class GeminiProvider(Provider):
             temperature=temperature,
             response_mime_type="application/json" if json_mode else None,
         )
-        try:
-            resp = self._client.models.generate_content(
-                model=self.text_model, contents=contents, config=config
-            )
-        except Exception as exc:  # noqa: BLE001 - SDK raises many types
-            raise classify_exception(exc, self.name) from exc
-        text = resp.text
-        if not text:
-            raise LLMError("empty response (possibly blocked by safety filters)", provider=self.name)
-        return text
+        last_err: LLMError | None = None
+        for model in self.text_models:
+            try:
+                resp = self._client.models.generate_content(model=model, contents=contents, config=config)
+            except Exception as exc:  # noqa: BLE001 - SDK raises many types
+                err = classify_exception(exc, self.name)
+                status = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+                if status in _TRY_NEXT_MODEL and model != self.text_models[-1]:
+                    log.warning("gemini model %s failed (%s); trying next model", model, err)
+                    last_err = err
+                    continue
+                raise err from exc
+            text = resp.text
+            if not text:
+                raise LLMError(f"{model}: empty response (possibly blocked by safety filters)",
+                               provider=self.name)
+            self.last_model = model
+            return text
+        raise last_err or LLMError("no Gemini model configured", provider=self.name)

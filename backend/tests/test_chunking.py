@@ -1,67 +1,108 @@
-from app.config import get_settings
 from app.rag.chunking import (
     chunk_paragraphs,
-    normalize_unit,
-    pages_to_paragraphs,
+    clean_pages,
+    detect_chapter,
+    doc_to_paragraphs,
+    parse_book_name,
     roman_to_int,
 )
 
-REGEX = get_settings().unit_heading_regex
+
+def body(n_words: int, tag: str) -> str:
+    return "\n".join(" ".join(f"{tag}{i}_{j}" for j in range(10)) for i in range(n_words // 10)) + " end."
 
 
-def test_roman_and_unit_normalization():
-    assert roman_to_int("iv") == 4 and roman_to_int("XII") == 12
-    assert normalize_unit("III") == "3" and normalize_unit("02") == "2"
-
-
-def test_unit_and_topic_detection():
+def textbook_chapter(first_printed: int = 13, n_body: int = 8, solutions: int = 2) -> list[str]:
+    """Synthetic chapter laid out like the NCERT PDFs: alternating running headers,
+    printed page numbers, a 'Reprint' footer, figure labels, and an appended answer key."""
     pages = [
-        (1, "UNIT I: INTRODUCTION\nA database is an organised collection of data.\n\n"
-            "1.1 Data Models\nThe relational model stores data in tables."),
-        (2, "Unit-II Normalization\n2.1 First Normal Form\nAtomic values only.\n\n"
-            "FUNCTIONAL DEPENDENCIES\nX determines Y."),
+        "LINES AND\nANGLES\n2\n2.1 Point\nA point marks a location. It has no size.\nP\nZ\nReprint 2026-27"
     ]
-    paras = pages_to_paragraphs(pages, REGEX)
-    by_text = {p.text: p for p in paras}
-    assert by_text["A database is an organised collection of data."].unit == "1"
-    assert by_text["A database is an organised collection of data."].topic == "Introduction"
-    rel = by_text["The relational model stores data in tables."]
-    assert (rel.unit, rel.topic, rel.page) == ("1", "1.1 Data Models", 1)
-    assert by_text["Atomic values only."].unit == "2"
-    assert by_text["Atomic values only."].topic == "2.1 First Normal Form"
-    assert by_text["X determines Y."].topic == "Functional Dependencies"
+    for i in range(1, n_body):
+        printed = first_printed + i
+        header = "Ganita Prakash | Grade 6" if printed % 2 == 0 else "Lines and Angles"
+        section = f"2.{i + 1} Topic {i}\n" if i % 3 == 0 else ""
+        pages.append(f"{header}\n{printed}\n{section}{body(60, f'p{i}w')}\nFig. 2.{i}\nReprint 2026-27")
+    for k in range(solutions):
+        pages.append(f"[{k + 1}]\n" + ("CHAPTER 2 — SOLUTIONS\n" if k == 0 else "")
+                     + f"Section 2.{k + 2} Page No. {first_printed + k}\nQ.1 Question?\nAns. Answer {k}.")
+    return pages
 
 
-def _para_pages(unit, n_paras, words_each, start_page=1):
-    text = "\n\n".join(
-        " ".join(f"w{i}_{j}" for j in range(words_each)) + "." for i in range(n_paras)
-    )
-    return [(start_page, f"UNIT {unit}\n{text}")]
+def test_roman_and_book_names():
+    assert roman_to_int("iv") == 4 and roman_to_int("XII") == 12
+    b = parse_book_name("Class 7 part 1")
+    assert (b.grade, b.part, b.label) == ("7", "1", "Class 7 Part 1")
+    assert parse_book_name("Class 6").part == ""
+    assert parse_book_name("Grade-8 Part II").part == "2"
 
 
-def test_chunks_never_cross_units_and_respect_size():
-    pages = _para_pages(1, 10, 40) + _para_pages(2, 10, 40, start_page=2)
-    chunks = chunk_paragraphs(pages_to_paragraphs(pages, REGEX), "s.pdf", max_words=100, overlap_words=40)
-    assert {c.unit for c in chunks} == {"1", "2"}
-    for c in chunks:
-        assert len(c.text.split()) <= 100
-    # unit 1 chunks only come from page 1
-    assert all(c.page_start == c.page_end == 1 for c in chunks if c.unit == "1")
-    # ids are deterministic and unique
+def test_clean_pages_strips_boilerplate_and_maps_page_numbers():
+    doc = clean_pages(textbook_chapter())
+    all_lines = [ln for p in doc.pages for ln in p.lines]
+    assert not any("Reprint" in ln or "Ganita Prakash" in ln for ln in all_lines)
+    assert "P" not in all_lines and "Z" not in all_lines  # figure labels dropped
+    assert doc.header_title == "Lines and Angles"
+    assert [p.printed_page for p in doc.pages if not p.appendix] == list(range(13, 21))
+    appendix = [p for p in doc.pages if p.appendix]
+    assert len(appendix) == 2 and all(p.printed_page == 0 for p in appendix)
+    assert doc.appendix_label == "Solutions"
+
+
+def test_detect_chapter_number_and_title():
+    doc = clean_pages(textbook_chapter())
+    ch = detect_chapter(doc, "fegp102.pdf")
+    assert (ch.number, ch.title) == (2, "Lines and Angles")
+    assert detect_chapter(doc, "x.pdf", title_override="Custom").title == "Custom"
+
+
+def test_title_from_first_page_caps_when_no_running_header():
+    pages = ["PERIMETER AND\nAREA\n6\n6.1 Perimeter\nThe perimeter is the boundary length."]
+    ch = detect_chapter(clean_pages(pages), "fegp106.pdf")
+    assert (ch.number, ch.title) == (6, "Perimeter and Area")
+
+
+def test_paragraph_sections_and_appendix():
+    doc = clean_pages(textbook_chapter())
+    paras = doc_to_paragraphs(doc, 2)
+    assert paras[0].section == "2.1 Point" and paras[0].page == 13
+    assert any(p.section == "2.4 Topic 3" for p in paras)
+    sol = [p for p in paras if p.appendix]
+    assert sol and all(p.section == "Solutions" and p.page == 0 for p in sol)
+
+
+def _chunks(**kw):
+    doc = clean_pages(textbook_chapter())
+    ch = detect_chapter(doc, "fegp102.pdf")
+    return chunk_paragraphs(doc_to_paragraphs(doc, ch.number), source_file="Class 6/fegp102.pdf",
+                            book=parse_book_name("Class 6"), chapter=ch, **kw)
+
+
+def test_chunks_size_metadata_and_appendix_separation():
+    chunks = _chunks(max_words=150, overlap_words=40)
+    assert all(len(c.text.split()) <= 150 for c in chunks)
     assert len({c.id for c in chunks}) == len(chunks)
+    body_chunks = [c for c in chunks if not c.appendix]
+    sol_chunks = [c for c in chunks if c.appendix]
+    assert body_chunks and sol_chunks
+    assert all(c.page_start >= 13 for c in body_chunks)
+    assert all(c.page_start == 0 and c.section == "Solutions" for c in sol_chunks)
+    m = body_chunks[0].metadata()
+    assert m["grade"] == "6" and m["chapter"] == "2" and m["chapter_title"] == "Lines and Angles"
+    assert None not in m.values()
+    assert body_chunks[0].embed_text.startswith("Class 6 Mathematics, Chapter 2: Lines and Angles")
+
+
+def test_chapter_key_includes_part():
+    doc = clean_pages(textbook_chapter())
+    ch = detect_chapter(doc, "gegp203.pdf")
+    c = chunk_paragraphs(doc_to_paragraphs(doc, ch.number), source_file="x.pdf",
+                         book=parse_book_name("Class 7 part 2"), chapter=ch)[0]
+    assert c.chapter_key == "2.2" and c.metadata()["grade"] == "7"
 
 
 def test_overlap_carries_tail_paragraph():
-    pages = _para_pages(1, 4, 40)
-    chunks = chunk_paragraphs(pages_to_paragraphs(pages, REGEX), "s.pdf", max_words=90, overlap_words=45)
+    chunks = [c for c in _chunks(max_words=150, overlap_words=70) if not c.appendix]
     assert len(chunks) >= 2
     last_para_of_first = chunks[0].text.split("\n\n")[-1]
     assert chunks[1].text.startswith(last_para_of_first)
-
-
-def test_long_paragraph_is_split():
-    pages = [(3, "UNIT 4\n" + " ".join(f"x{i}" for i in range(1000)) + ".")]
-    chunks = chunk_paragraphs(pages_to_paragraphs(pages, REGEX), "s.pdf", max_words=300, overlap_words=50)
-    assert len(chunks) >= 4
-    assert all(len(c.text.split()) <= 300 for c in chunks)
-    assert all(c.page_start == 3 and c.unit == "4" for c in chunks)

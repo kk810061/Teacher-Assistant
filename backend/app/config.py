@@ -21,8 +21,11 @@ class Settings(BaseSettings):
     openrouter_api_key: str = ""
     provider_order: str = "gemini,groq,openrouter"
 
-    gemini_text_model: str = "gemini-2.5-flash"
-    gemini_vision_model: str = "gemini-2.5-flash"
+    # Comma-separated: tried in order (free-tier limits are per model). Checked 2026-12-03:
+    # gemini-2.5-flash was shut down on 2026-12-01; both models below are free-tier and multimodal.
+    gemini_text_model: str = "gemini-4-hydrogen,gemini-3.5-flash-lite,gemini-3.8-flash"
+    gemini_vision_model: str = "gemini-4-hydrogen,gemini-3.5-flash-lite,gemini-3.8-flash"
+    # Groq / OpenRouter model names below have not been re-checked; verify before enabling them.
     groq_text_model: str = "llama-3.3-70b-versatile"
     groq_vision_model: str = "meta-llama/llama-4-scout-17b-16e-instruct"
     openrouter_text_model: str = "meta-llama/llama-3.3-70b-instruct:free"
@@ -37,12 +40,12 @@ class Settings(BaseSettings):
     # RAG
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     rag_top_k: int = 5
-    rag_min_similarity: float = 0.45
+    rag_min_similarity: float = 0.68  # tuned on the Class 6-8 Maths eval (on-topic >= 0.74, off-topic <= 0.65)
     rag_collection: str = "syllabus"
     chunk_max_words: int = 450
     chunk_overlap_words: int = 70
-    # Regex for unit headings, e.g. "UNIT 3", "Unit-III", "Module 2"
-    unit_heading_regex: str = r"^\s*(?:unit|module)\s*[-–:.]?\s*([0-9]+|[ivxlc]+)\b"
+    # Front-matter files to skip during ingestion (NCERT names them e.g. "fegp1ps.pdf")
+    syllabus_skip_glob: str = "*ps.pdf"
 
     # Paths
     data_dir: Path = BACKEND_DIR / "data"

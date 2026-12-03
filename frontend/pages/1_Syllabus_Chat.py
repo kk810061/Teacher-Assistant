@@ -1,4 +1,4 @@
-"""Syllabus Q&A and practice question suggestions (Feature 1)."""
+"""Textbook Q&A and practice question suggestions (Feature 1)."""
 import streamlit as st
 
 import api_client
@@ -10,9 +10,14 @@ if "rag_history" not in st.session_state:
     st.session_state.rag_history = []  # [{role, content, citations?}]
 
 
-@st.cache_data(ttl=60)
-def load_units():
-    return api_client.rag_units()
+@st.cache_data(ttl=300)
+def load_catalog():
+    return api_client.rag_catalog()
+
+
+def chapter_name(ch: dict) -> str:
+    prefix = f"Part {ch['part']} · " if ch["part"] else ""
+    return f"{prefix}Ch {ch['number']}: {ch['title']}"
 
 
 # ---- sidebar controls -------------------------------------------------------
@@ -21,20 +26,33 @@ with st.sidebar:
     mode = "suggest" if mode_label.startswith("Suggest") else "answer"
 
     try:
-        units = load_units()
+        catalog = load_catalog()
     except api_client.BackendError as exc:
-        units = []
+        catalog = []
         st.error(str(exc))
-    unit_options = ["All units"] + [u["unit"] for u in units]
-    unit_choice = st.selectbox(
-        "Unit filter", unit_options,
-        format_func=lambda u: u if u == "All units" else f"Unit {u}",
+
+    grades = [g["grade"] for g in catalog]
+    grade_choice = st.selectbox(
+        "Class", ["All classes", *grades],
+        format_func=lambda g: g if g == "All classes" else f"Class {g}",
+        help="Answers come only from the selected class's textbook.",
     )
-    unit = None if unit_choice == "All units" else unit_choice
-    if unit:
-        topics = next((u["topics"] for u in units if u["unit"] == unit), [])
-        if topics:
-            st.caption("Topics: " + "; ".join(topics[:12]))
+    grade = None if grade_choice == "All classes" else grade_choice
+
+    chapter = None
+    if grade:
+        chapters = next(g["chapters"] for g in catalog if g["grade"] == grade)
+        by_key = {c["key"]: c for c in chapters}
+        ch_choice = st.selectbox(
+            "Chapter", ["All chapters", *by_key],
+            format_func=lambda k: k if k == "All chapters" else chapter_name(by_key[k]),
+        )
+        if ch_choice != "All chapters":
+            chapter = ch_choice
+            sections = by_key[chapter]["sections"]
+            if sections:
+                with st.expander(f"Sections ({len(sections)})"):
+                    st.markdown("\n".join(f"- {s}" for s in sections))
 
     num_q, difficulty = 5, "mixed"
     if mode == "suggest":
@@ -51,14 +69,8 @@ def render_citations(citations: list[dict]):
         return
     with st.expander(f"Sources ({len(citations)})"):
         for c in citations:
-            pages = f"p.{c['page_start']}" if c["page_start"] == c["page_end"] else \
-                f"pp.{c['page_start']}-{c['page_end']}"
-            head = " · ".join(x for x in [
-                f"[{c['n']}]",
-                f"Unit {c['unit']}" if c["unit"] else "",
-                c["topic"], pages, c["source_file"],
-            ] if x)
-            st.markdown(f"**{head}**  \n<small>similarity {c['similarity']:.2f}</small>",
+            st.markdown(f"**[{c['n']}] {c['label']}**  \n"
+                        f"<small>{c['source_file']} · similarity {c['similarity']:.2f}</small>",
                         unsafe_allow_html=True)
             st.text(c["text"][:1500])
 
@@ -69,16 +81,17 @@ for turn in st.session_state.rag_history:
         st.markdown(turn["content"])
         render_citations(turn.get("citations", []))
 
-placeholder = ("Topic to write questions on, e.g. 'normalization'"
-               if mode == "suggest" else "Ask about the syllabus…")
+placeholder = ("Topic to write questions on, e.g. 'prime factorisation'"
+               if mode == "suggest" else "Ask about the textbook…")
 if prompt := st.chat_input(placeholder):
     with st.chat_message("user"):
         st.markdown(prompt)
     history = [{"role": t["role"], "content": t["content"]} for t in st.session_state.rag_history]
     with st.chat_message("assistant"):
-        with st.spinner("Searching the syllabus…"):
+        with st.spinner("Searching the textbooks…"):
             try:
-                res = api_client.rag_chat(prompt, history, unit, mode, num_q, difficulty)
+                res = api_client.rag_chat(prompt, history, grade=grade, chapter=chapter, mode=mode,
+                                          num_questions=num_q, difficulty=difficulty)
             except api_client.BackendError as exc:
                 st.error(str(exc))
                 st.stop()

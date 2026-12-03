@@ -1,9 +1,11 @@
 """Retrieval eval: hit@k against a hand-written question set (no LLM calls).
 
 Eval file: data/eval/questions.jsonl, one JSON object per line:
-    {"question": "What is 3NF?", "unit": "3", "page": 42}
-`unit` and `page` are optional; a hit means a retrieved chunk matches every field given
-(page matches if it falls inside the chunk's page range).
+    {"question": "What is a ray?", "grade": "6", "chapter": "2", "page": 15}
+`chapter` and `page` are optional. A hit means a retrieved chunk matches every field
+given (page matches if it falls inside the chunk's printed page range). `grade` is also
+used as a retrieval filter, as the chat page does when a class is selected; add
+"filter": false to search all classes instead.
 
 Usage (from backend/):  python -m app.rag.evaluate [--k 5] [--file path]
 """
@@ -19,7 +21,9 @@ from .store import Hit, get_store
 
 
 def is_match(hit: Hit, item: dict) -> bool:
-    if item.get("unit") is not None and str(item["unit"]) != hit.unit:
+    if item.get("grade") is not None and str(item["grade"]) != hit.grade:
+        return False
+    if item.get("chapter") is not None and str(item["chapter"]) != hit.chapter:
         return False
     page = item.get("page")
     if page is not None and not (hit.page_start <= int(page) <= hit.page_end):
@@ -33,7 +37,8 @@ def evaluate(items: list[dict], k: int) -> dict:
     rr_sum = 0.0
     misses = []
     for item in items:
-        hits = store.query(emb.embed_query(item["question"]), k)
+        grade = str(item["grade"]) if item.get("grade") and item.get("filter", True) else None
+        hits = store.query(emb.embed_query(item["question"]), k, grade=grade)
         rank = next((i + 1 for i, h in enumerate(hits) if is_match(h, item)), None)
         if rank:
             hits_at_k += 1
@@ -42,8 +47,9 @@ def evaluate(items: list[dict], k: int) -> dict:
             top = hits[0] if hits else None
             misses.append({
                 "question": item["question"],
-                "expected": {k2: item.get(k2) for k2 in ("unit", "page")},
-                "top": f"unit {top.unit} pp.{top.page_start}-{top.page_end} sim={top.similarity}" if top else None,
+                "expected": {f: item.get(f) for f in ("grade", "chapter", "page")},
+                "top": (f"class {top.grade} ch {top.chapter} {top.page_label} sim={top.similarity}"
+                        if top else None),
             })
     n = len(items) or 1
     return {"n": len(items), "k": k, "hit_rate": round(hits_at_k / n, 3), "mrr": round(rr_sum / n, 3),
@@ -56,7 +62,7 @@ def main() -> None:
     p.add_argument("--file", type=Path, default=get_settings().data_dir / "eval" / "questions.jsonl")
     args = p.parse_args()
     items = [json.loads(line) for line in args.file.read_text(encoding="utf-8").splitlines() if line.strip()]
-    print(json.dumps(evaluate(items, args.k), indent=2))
+    print(json.dumps(evaluate(items, args.k), indent=2, ensure_ascii=False))
 
 
 if __name__ == "__main__":

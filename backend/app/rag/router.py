@@ -27,9 +27,10 @@ async def chat(req: ChatRequest) -> ChatResponse:
         raise HTTPException(503, f"All LLM providers are busy or failing. Try again shortly. ({exc})")
 
 
-@router.get("/units")
-async def units() -> list[dict]:
-    return await run_in_threadpool(get_store().list_units)
+@router.get("/catalog")
+async def catalog() -> list[dict]:
+    """Classes and their chapters (key, number, part, title, sections) for filters."""
+    return await run_in_threadpool(get_store().catalog)
 
 
 @router.get("/stats")

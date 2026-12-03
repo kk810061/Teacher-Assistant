@@ -140,10 +140,12 @@ class LLMRouter:
                     self._start_cooldown(provider.name)
                 log.warning("LLM provider %s failed: %s", provider.name, exc)
                 continue
-            log.info("LLM request served by %s", provider.name)
+            model = getattr(provider, "last_model", None)
+            label = f"{provider.name}/{model}" if model else provider.name
+            log.info("LLM request served by %s", label)
             if self.cache and key:
-                self.cache.set(key, {"text": text, "provider": provider.name})
-            return LLMResult(text=text, provider=provider.name)
+                self.cache.set(key, {"text": text, "provider": label})
+            return LLMResult(text=text, provider=label)
 
         raise AllProvidersFailed(errors)
 

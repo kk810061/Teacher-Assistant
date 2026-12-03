@@ -114,3 +114,53 @@ def test_parse_model_repairs_once():
 
     assert parse_model('{"name": "Q1"}', Item, repair).marks == 3
     assert len(calls) == 1
+
+
+# ---- gemini model fallback --------------------------------------------------
+class _APIError(Exception):
+    def __init__(self, code):
+        super().__init__(f"status {code}")
+        self.code = code
+
+
+class _Resp:
+    def __init__(self, text):
+        self.text = text
+
+
+def _gemini_with(outcomes):
+    from app.llm.gemini import GeminiProvider
+
+    calls = []
+
+    class Models:
+        def generate_content(self, model, contents, config):
+            calls.append(model)
+            out = outcomes[model]
+            if isinstance(out, Exception):
+                raise out
+            return _Resp(out)
+
+    p = GeminiProvider("test-key", "gemini-4-hydrogen, gemini-3.8-flash", "gemini-4-hydrogen", 5)
+    p._client = type("FakeClient", (), {"models": Models()})()
+    return p, calls
+
+
+def test_gemini_falls_back_to_next_model_on_rate_limit():
+    p, calls = _gemini_with({"gemini-4-hydrogen": _APIError(429), "gemini-3.8-flash": "ok"})
+    assert p.generate_text(MSG) == "ok"
+    assert calls == ["gemini-4-hydrogen", "gemini-3.8-flash"] and p.last_model == "gemini-3.8-flash"
+
+
+def test_gemini_auth_error_does_not_try_next_model():
+    p, calls = _gemini_with({"gemini-4-hydrogen": _APIError(401), "gemini-3.8-flash": "ok"})
+    with pytest.raises(LLMError) as ei:
+        p.generate_text(MSG)
+    assert calls == ["gemini-4-hydrogen"] and not ei.value.retryable
+
+
+def test_gemini_last_model_failure_is_retryable_for_router():
+    p, calls = _gemini_with({"gemini-4-hydrogen": _APIError(429), "gemini-3.8-flash": _APIError(429)})
+    with pytest.raises(LLMError) as ei:
+        p.generate_text(MSG)
+    assert ei.value.retryable and len(calls) == 2
