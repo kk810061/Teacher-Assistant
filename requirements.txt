@@ -1,0 +1,28 @@
+# Backend
+fastapi>=0.115
+uvicorn[standard]>=0.30
+pydantic>=2.7
+pydantic-settings>=2.3
+python-multipart>=0.0.9
+httpx>=0.27
+tenacity>=8.3
+
+# LLM providers
+google-genai>=1.0
+openai>=1.40  # also used for Groq and OpenRouter (OpenAI-compatible APIs)
+
+# RAG
+sentence-transformers>=3.0
+chromadb>=0.5
+pymupdf>=1.24
+
+# Question paper (Feature 2)
+pillow>=10.4
+docxtpl>=0.18
+python-docx>=1.1
+
+# Frontend
+streamlit>=1.38
+
+# Dev
+pytest>=8.2
