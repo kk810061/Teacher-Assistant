@@ -24,6 +24,9 @@ st.markdown(
       [data-testid="stChatMessageAvatarUser"], [data-testid="stChatMessageAvatarAssistant"] {
         width: 1.75rem; height: 1.75rem; }
     }
+    /* Dropdowns are pick-only (no typing): show a hand pointer, not a text cursor */
+    [data-testid="stSelectbox"] input, [data-testid="stSelectbox"] [data-baseweb="select"] > div {
+      cursor: pointer !important; caret-color: transparent; }
     /* Long maths lines and tables scroll sideways instead of overflowing the screen */
     [data-testid="stChatMessage"] .katex-display, [data-testid="stChatMessage"] table {
       overflow-x: auto; overflow-y: hidden; display: block; }
@@ -78,16 +81,19 @@ with st.sidebar:
     st.selectbox(
         "Class", ["All classes", *[g["grade"] for g in catalog]], key="grade_choice",
         format_func=lambda g: g if g == "All classes" else f"Class {g}",
+        filter_mode=None,  # plain dropdown: no typing cursor, no phone keyboard popping up
     )
     st.selectbox(
         "Chapter", ["All chapters", *by_key], key="chapter_choice",
         format_func=lambda k: k if k == "All chapters" else chapter_name(by_key[k]),
         disabled=not by_key,
         help=None if by_key else "Choose a class first.",
+        filter_mode=None,
     )
     chosen = st.session_state.get("chapter_choice")
     if chosen in by_key and by_key[chosen]["sections"]:
-        st.markdown("**Topics:** " + " · ".join(by_key[chosen]["sections"]))
+        st.markdown("**Topics in this chapter**")
+        st.markdown("\n".join(f"- {s}" for s in by_key[chosen]["sections"]))  # one per line
     if st.session_state.messages and st.button("New chat", use_container_width=True):
         st.session_state.messages = []
         st.rerun()
