@@ -164,3 +164,11 @@ def test_gemini_last_model_failure_is_retryable_for_router():
     with pytest.raises(LLMError) as ei:
         p.generate_text(MSG)
     assert ei.value.retryable and len(calls) == 2
+
+
+def test_gemini_timeout_moves_to_next_model():
+    class ReadTimeout(Exception):
+        pass
+
+    p, calls = _gemini_with({"gemini-4-hydrogen": ReadTimeout("timed out"), "gemini-3.8-flash": "ok"})
+    assert p.generate_text(MSG) == "ok" and calls == ["gemini-4-hydrogen", "gemini-3.8-flash"]

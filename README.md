@@ -2,21 +2,20 @@
 
 Two independent tools on free LLM APIs:
 
-1. **Syllabus Chat** (done): answers questions about the preloaded Maths textbooks (NCERT Ganita Prakash, Classes 6–8) with class/chapter/section/page citations, and suggests practice questions in the textbook's style.
+1. **Teacher chat** (done): one chat for teachers over the preloaded Maths textbooks (NCERT Ganita Prakash, Classes 6–8). Depending on the message it explains a doubt or writes new questions (practice, MCQ, case-study, tests) in the textbook's style, with class/chapter/section/page citations. Pick the class and chapter in the sidebar (on phones, open it with the arrow at the top left).
 2. **Question Paper generator** (next): photos of question pages → formatted Word paper from your template.
 
-Stack: FastAPI backend, Streamlit frontend, local `sentence-transformers` embeddings, Chroma vector DB, LLM calls through a fallback router over Gemini → Groq → OpenRouter free tiers.
+Stack: Streamlit app (runs the backend code in-process; an optional FastAPI server exposes the same features over HTTP), local `sentence-transformers` embeddings, Chroma vector DB, LLM calls through a fallback router over Gemini → Groq → OpenRouter free tiers.
 
 ## Setup
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python -m pip install -r requirements.txt   # pinned; uses CPU-only PyTorch
 copy .env.example .env   # then add at least one API key
 ```
 
-Free keys: [Gemini](https://aistudio.google.com/apikey), [Groq](https://console.groq.com/keys), [OpenRouter](https://openrouter.ai/keys). Providers without a key are skipped. Gemini defaults to `gemini-4-hydrogen` with `gemini-3.8-flash` as a per-model fallback (`gemini-2.5-flash` was shut down on 2026-12-01).
+Free keys: [Gemini](https://aistudio.google.com/apikey), [Groq](https://console.groq.com/keys), [OpenRouter](https://openrouter.ai/keys). Providers without a key are skipped. Gemini tries `gemini-3.5-flash-lite` (fast; 500 requests/day on the free tier), then `gemini-4-hydrogen` (20/day), then `gemini-3.8-flash` (free-tier limits and overload are per model) (`gemini-2.5-flash` was shut down on 2026-12-01).
 
 ## Ingest the textbooks (admin)
 
@@ -48,19 +47,35 @@ Front-matter files (`*ps.pdf`) are skipped (`SYLLABUS_SKIP_GLOB`). To fix a dete
 
 ### Where the database lives
 
-Chroma runs inside the backend process (no server to install). Its files are in `backend/data/chroma/` (~18 MB for the three classes). That folder is git-ignored and fully rebuildable from the PDFs with `ingest --reset`.
+Chroma runs inside the backend process (no server to install). Its files are in `backend/data/chroma/` (~18 MB for the three classes). It is committed to git so the deployed app can use it, and is fully rebuildable from the PDFs with `ingest --reset`.
 
-## Run
-
-```powershell
-cd backend; ..\.venv\Scripts\uvicorn app.main:app --reload
-```
+## Run locally
 
 ```powershell
-.venv\Scripts\streamlit run frontend/app.py
+.venv\Scripts\streamlit run frontend/Home.py
 ```
 
-API docs: http://127.0.0.1:8000/docs
+That's all: the chat code, the vector database and the embedding model run inside the Streamlit process, reading the key from `.env`.
+
+Optional HTTP API (for a separate frontend later): `cd backend; ..\.venv\Scripts\uvicorn app.main:app --reload` (docs at http://127.0.0.1:8000/docs). To make the Streamlit app use it instead of running in-process, set the environment variable `BACKEND_URL=http://127.0.0.1:8000` before starting Streamlit.
+
+## Deploy on Streamlit Community Cloud (free)
+
+What gets deployed: the code plus the prebuilt database in `backend/data/chroma/` (committed, ~18 MB). The textbook PDFs are **not** needed and stay out of git. The embedding model (~130 MB) downloads on first start.
+
+1. **Rebuild and commit the database** whenever the books change: `ingest --reset` (above), then commit `backend/data/chroma/`. Keep `chromadb` pinned in `requirements.txt`: the database must be opened by the version that built it.
+2. **Push to a private GitHub repository.** The database contains the textbook text, so keep the repo private.
+3. At [share.streamlit.io](https://share.streamlit.io), sign in with GitHub, choose **Create app** and deploy from GitHub:
+   - Repository / branch: your repo and branch
+   - Main file path: `frontend/Home.py`
+   - **Advanced settings**: Python version **3.11** (what the pins were tested with), and **Secrets**:
+     ```toml
+     GEMINI_API_KEY = "your-key"
+     ```
+4. Deploy. The first build installs PyTorch and the rest, and takes several minutes.
+5. **Restrict access**: in the app's **Settings → Sharing**, choose "Only specific people can view this app" and invite viewers by email (the free plan allows one private app).
+
+What to expect: the app sleeps after 12 hours without visitors and wakes on the next visit (the first answer is slow while the embedding model loads). All users share one Gemini key, so heavy use hits free-tier rate limits sooner; the app then falls back to the next model.
 
 ## Tests and retrieval eval
 

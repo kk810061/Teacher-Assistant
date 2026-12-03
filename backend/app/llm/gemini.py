@@ -61,7 +61,9 @@ class GeminiProvider(Provider):
             except Exception as exc:  # noqa: BLE001 - SDK raises many types
                 err = classify_exception(exc, self.name)
                 status = getattr(exc, "code", None) or getattr(exc, "status_code", None)
-                if status in _TRY_NEXT_MODEL and model != self.text_models[-1]:
+                # Overload, rate limit, missing model, or a timeout/connection error: another model
+                # may answer at once, so move on rather than letting the router retry this one.
+                if (status in _TRY_NEXT_MODEL or err.retryable) and model != self.text_models[-1]:
                     log.warning("gemini model %s failed (%s); trying next model", model, err)
                     last_err = err
                     continue

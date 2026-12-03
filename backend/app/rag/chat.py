@@ -1,4 +1,4 @@
-"""Grounded chat over the syllabus: condense -> retrieve -> answer with citations."""
+"""Teacher assistant over the textbooks: condense -> retrieve -> answer or write questions, with citations."""
 from __future__ import annotations
 
 import logging
@@ -15,10 +15,12 @@ from .store import Hit
 log = logging.getLogger(__name__)
 
 NOT_FOUND = (
-    "I couldn't find this in the textbooks. Try rephrasing, "
-    "or widen the class/chapter filter if one is set."
+    "I couldn't find this in the textbooks. Mention the topic (e.g. \"fractions\"), "
+    "or pick a chapter in the sidebar so I know which part of the book to use."
 )
 HISTORY_TURNS = 6
+CHAPTER_POOL = 30  # chunks fetched when a whole chapter is in scope, before picking a spread
+CHAPTER_K = 8  # chunks given to the model when a chapter is in scope
 
 
 class ChatTurn(BaseModel):
@@ -31,9 +33,6 @@ class ChatRequest(BaseModel):
     history: list[ChatTurn] = []
     grade: str | None = Field(default=None, description='Class, e.g. "7"')
     chapter: str | None = Field(default=None, description='Chapter key from /rag/catalog, e.g. "2.3"')
-    mode: Literal["answer", "suggest"] = "answer"
-    num_questions: int = Field(default=5, ge=1, le=15)
-    difficulty: Literal["easy", "medium", "hard", "mixed"] = "mixed"
 
 
 class Citation(BaseModel):
@@ -62,26 +61,33 @@ class ChatResponse(BaseModel):
     grounded: bool
 
 
-ANSWER_SYSTEM = """You are a friendly study assistant for school mathematics. Answer ONLY using the \
-numbered textbook excerpts provided. Rules:
-- Cite every claim with the excerpt number in square brackets, e.g. [1] or [2][3].
-- If the excerpts do not contain the answer, say so plainly. Do not use outside knowledge.
-- When the student gives their own numbers or example, DO work it out: apply the method from the \
-excerpts to their numbers step by step, and cite the excerpt the method comes from.
-- Explain at the level of the class the excerpt comes from. Show working step by step for problems.
-- Excerpts labelled "Solutions" are the textbook's answer key; prefer them for answers to exercises.
-- Be concise. Use short paragraphs, bullet points, and plain-text maths (e.g. 2 × 3, 3/4, x²)."""
+SYSTEM_PROMPT = """You are an assistant for school mathematics TEACHERS. You work only from the \
+numbered textbook excerpts provided. Work out from the teacher's message what they need:
 
-SUGGEST_SYSTEM = """You write practice questions for school mathematics, using ONLY the numbered \
-textbook excerpts provided. Match the style, wording and level of the textbook. Rules:
-- Every question must be answerable from the excerpts; cite the excerpt it comes from, e.g. [2].
-- Label each question with a difficulty (Easy / Medium / Hard) and suggested marks.
-- Vary the question types (recall, explain, compute, reason, word problems) where the material allows.
-- Do not copy textbook questions word for word; change numbers or context.
-- Number the questions. Do not include answers."""
+1. A doubt or explanation (a concept, a method, an exercise, "why does..."):
+   - Answer accurately and step by step, at the level of the class the excerpt comes from.
+   - If the teacher gives their own numbers or example, work it out using the method in the excerpts.
+   - Excerpts labelled "Solutions" are the textbook's answer key; use them for answers to exercises.
 
-CONDENSE_SYSTEM = """Rewrite the user's latest message as a standalone search query for a maths \
-textbook, resolving pronouns and references using the conversation. Output only the rewritten query."""
+2. Questions (practice, homework, test, MCQ, short/long answer, case-study, worksheet, etc.):
+   - Write NEW questions grounded in the excerpts, matching the textbook's level and style.
+     Change numbers and contexts; don't copy textbook questions word for word unless asked.
+   - Follow the requested count, type, difficulty and marks. If not given: 5 questions,
+     mixed difficulty, each labelled (Easy / Medium / Hard) with suggested marks.
+   - Case-study questions: a short real-life passage or situation, then 3-4 sub-questions about it.
+   - MCQs: four options (a)-(d), one correct.
+   - Do NOT include answers, solutions or an answer key unless the teacher's message asks for
+     them (e.g. "with answers", "answer key", "solutions"). End instead with one short line
+     offering them.
+
+Rules for both:
+- Use only the excerpts. If they don't cover the request, say so plainly; don't use outside knowledge.
+- Cite the excerpt you used in square brackets, e.g. [1] or [2][3] (for questions, at the end of each).
+- Be concise. Use headings, numbered lists and plain-text maths (e.g. 2 × 3, 3/4, x²)."""
+
+CONDENSE_SYSTEM = """Rewrite the teacher's latest message as a standalone search query for a maths \
+textbook, resolving pronouns and references using the conversation. Keep the maths topic; drop \
+instructions about format or count. Output only the rewritten query."""
 
 
 def hit_label(h: Hit) -> str:
@@ -90,6 +96,35 @@ def hit_label(h: Hit) -> str:
         parts.append(h.section)
     parts.append(h.page_label)
     return " · ".join(p for p in parts if p)
+
+
+def spread_across_sections(hits: list[Hit], k: int) -> list[Hit]:
+    """Pick k hits covering as many sections as possible (best hit per section first), so
+    chapter-wide requests ("questions from this chapter") see the whole chapter."""
+    chosen: list[Hit] = []
+    seen: set[str] = set()
+    for h in hits:  # hits arrive best-first
+        key = h.section or h.id
+        if key not in seen:
+            seen.add(key)
+            chosen.append(h)
+            if len(chosen) == k:
+                return chosen
+    for h in hits:
+        if len(chosen) == k:
+            break
+        if h not in chosen:
+            chosen.append(h)
+    return chosen
+
+
+def scope_label(hits: list[Hit], req: "ChatRequest") -> str:
+    if req.chapter and hits:
+        h = hits[0]
+        return f"{h.book}, Chapter {h.chapter_no}: {h.chapter_title}"
+    if req.grade:
+        return f"Class {req.grade} (all chapters)"
+    return "All classes"
 
 
 def format_context(hits: list[Hit]) -> str:
@@ -138,8 +173,13 @@ class SyllabusChat:
             return req.message
 
     def retrieve(self, query: str, grade: str | None = None, chapter: str | None = None) -> list[Hit]:
-        hits = self.store.query(self.embedder.embed_query(query), self.top_k,
-                                grade=grade or None, chapter=chapter or None)
+        emb = self.embedder.embed_query(query)
+        if chapter:
+            # The teacher already chose the chapter, so no relevance cut-off: requests like
+            # "case-study questions from this chapter" name no topic. Spread across sections.
+            pool = self.store.query(emb, CHAPTER_POOL, grade=grade or None, chapter=chapter)
+            return spread_across_sections(pool, max(self.top_k, CHAPTER_K))
+        hits = self.store.query(emb, self.top_k, grade=grade or None)
         return [h for h in hits if h.similarity >= self.min_similarity]
 
     def respond(self, req: ChatRequest) -> ChatResponse:
@@ -148,19 +188,11 @@ class SyllabusChat:
         if not hits:
             return ChatResponse(answer=NOT_FOUND, citations=[], standalone_query=query, grounded=False)
 
-        context = format_context(hits)
-        if req.mode == "suggest":
-            system = SUGGEST_SYSTEM
-            diff = "a mix of difficulties" if req.difficulty == "mixed" else f"{req.difficulty} difficulty"
-            user = (f"Textbook excerpts:\n\n{context}\n\n"
-                    f"Write {req.num_questions} questions at {diff} on: {req.message}")
-            history: list[Message] = []
-        else:
-            system = ANSWER_SYSTEM
-            user = f"Textbook excerpts:\n\n{context}\n\nQuestion: {req.message}"
-            history = [Message(t.role, t.content) for t in req.history[-HISTORY_TURNS:]]
-
-        res = self.llm.text([Message("system", system), *history, Message("user", user)])
+        user = (f"Selected scope: {scope_label(hits, req)}\n\n"
+                f"Textbook excerpts:\n\n{format_context(hits)}\n\n"
+                f"Teacher's message: {req.message}")
+        history = [Message(t.role, t.content) for t in req.history[-HISTORY_TURNS:]]
+        res = self.llm.text([Message("system", SYSTEM_PROMPT), *history, Message("user", user)])
         nums = cited_numbers(res.text, len(hits)) or list(range(1, len(hits) + 1))
         fields = ("source_file", "book", "grade", "chapter", "chapter_title", "section", "page_start",
                   "page_end", "pdf_page_start", "pdf_page_end", "appendix", "similarity", "text")

@@ -3,7 +3,8 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .env
-backend/data/chroma/
+.streamlit/secrets.toml
+frontend/.streamlit/secrets.toml
 backend/data/cache/
 backend/data/syllabus/**
 !backend/data/syllabus/**/

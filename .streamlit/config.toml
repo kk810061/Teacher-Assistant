@@ -1,0 +1,7 @@
+[client]
+# "viewer" hides Streamlit's developer controls (the Deploy button, rerun/settings menu).
+toolbarMode = "viewer"
+showSidebarNavigation = false
+
+[browser]
+gatherUsageStats = false

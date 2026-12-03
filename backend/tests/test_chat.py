@@ -1,6 +1,13 @@
 from app.llm.base import Message
 from app.llm.router import LLMResult
-from app.rag.chat import NOT_FOUND, ChatRequest, SyllabusChat, cited_numbers, hit_label
+from app.rag.chat import (
+    NOT_FOUND,
+    ChatRequest,
+    SyllabusChat,
+    cited_numbers,
+    hit_label,
+    spread_across_sections,
+)
 from app.rag.store import Hit, build_where
 
 
@@ -32,10 +39,10 @@ class FakeEmbedder:
         return [0.0]
 
 
-def hit(n, grade="6", chapter="2", sim=0.8, appendix=False):
+def hit(n, grade="6", chapter="2", sim=0.8, appendix=False, section="2.4 Ray"):
     return Hit(id=f"s::{n}", text=f"chunk {n}", source_file="Class 6/fegp102.pdf", book=f"Class {grade}",
                grade=grade, chapter=chapter, chapter_no=int(chapter.split(".")[-1]),
-               chapter_title="Lines and Angles", section="" if appendix else "2.4 Ray",
+               chapter_title="Lines and Angles", section="" if appendix else section,
                page_start=0 if appendix else 14 + n, page_end=0 if appendix else 14 + n,
                pdf_page_start=n, pdf_page_end=n, appendix=appendix, similarity=sim)
 
@@ -86,10 +93,28 @@ def test_history_condense_and_class_chapter_filter():
     assert all(c.grade == "7" for c in res.citations)
 
 
-def test_suggest_mode_prompt():
+def test_question_request_prompt_includes_scope():
     llm = FakeLLM("1. Draw a ray. (Easy, 2 marks) [1]")
-    make([hit(1)], llm=llm).respond(ChatRequest(message="rays", mode="suggest", num_questions=3,
-                                                difficulty="hard"))
+    make([hit(1)], llm=llm).respond(ChatRequest(message="Write 3 case-study questions", grade="6",
+                                                chapter="2"))
     system, user = llm.calls[-1][0].content, llm.calls[-1][-1].content
-    assert "practice questions for school mathematics" in system
-    assert "Write 3 questions at hard difficulty on: rays" in user
+    assert "TEACHERS" in system and "Case-study questions" in system
+    assert "Selected scope: Class 6, Chapter 2: Lines and Angles" in user
+    assert user.endswith("Teacher's message: Write 3 case-study questions")
+
+
+def test_chapter_scope_ignores_similarity_cutoff():
+    # "questions from this chapter" names no topic, so similarity is low; the chapter was chosen.
+    low = [hit(i, sim=0.3) for i in range(1, 4)]
+    res = make(low).respond(ChatRequest(message="Give case study questions from this chapter",
+                                        grade="6", chapter="2"))
+    assert res.grounded and res.citations
+    # ...but without a chapter the cut-off still refuses it
+    assert not make(low).respond(ChatRequest(message="Give case study questions", grade="6")).grounded
+
+
+def test_spread_across_sections():
+    hits = [hit(1, section="2.1"), hit(2, section="2.1"), hit(3, section="2.2"), hit(4, section="2.1"),
+            hit(5, section="2.3")]
+    assert [h.id for h in spread_across_sections(hits, 3)] == ["s::1", "s::3", "s::5"]
+    assert [h.id for h in spread_across_sections(hits, 4)] == ["s::1", "s::3", "s::5", "s::2"]
