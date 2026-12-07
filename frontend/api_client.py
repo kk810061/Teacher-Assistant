@@ -112,3 +112,54 @@ def rag_chat(message: str, history: list[dict], *, grade: str | None, chapter: s
     if BACKEND_URL:
         return _request("POST", "/rag/chat", json=body).json()
     return _local_chat(body)
+
+
+# ---------------------------------------------------------------------------
+# Question paper (in-process mode loads only app.paper, not PyTorch / Chroma)
+# ---------------------------------------------------------------------------
+def _paper_backend():
+    if "app.config" not in sys.modules:
+        export_streamlit_secrets()
+    if str(BACKEND_DIR) not in sys.path:
+        sys.path.insert(0, str(BACKEND_DIR))
+    from app.paper import extract, images, render, schema, validate
+
+    return extract, images, render, schema, validate
+
+
+def paper_extract(photos: list[bytes]) -> dict:
+    """Photos of the pages, in order (already turned the right way up) -> paper dict."""
+    if BACKEND_URL:
+        files = [("files", (f"page{i + 1}.jpg", data, "image/jpeg")) for i, data in enumerate(photos)]
+        return _request("POST", "/paper/extract", files=files).json()
+    extract, images, *_ = _paper_backend()
+    from app.llm.base import AllProvidersFailed
+
+    if len(photos) > images.MAX_PAGES:
+        raise BackendError(f"Up to {images.MAX_PAGES} photos at a time.")
+    try:
+        prepared = [images.prepare(p) for p in photos]
+        return extract.extract_paper(prepared).model_dump()
+    except (images.ImageError, extract.ExtractionError) as exc:
+        raise BackendError(str(exc)) from exc
+    except AllProvidersFailed as exc:
+        raise BackendError(f"The photo reader is busy or failing. Try again shortly. ({exc})") from exc
+
+
+def paper_check(paper: dict) -> list[dict]:
+    """Automatic checks: [{"level": "error"|"warning", "where", "message"}]."""
+    if BACKEND_URL:
+        return _request("POST", "/paper/check", json=paper).json()
+    *_, schema, validate = _paper_backend()
+    return [i.model_dump() for i in validate.check(schema.Paper.model_validate(paper))]
+
+
+def paper_render(paper: dict) -> tuple[bytes, str]:
+    """The Word file and a file name for it."""
+    if BACKEND_URL:
+        r = _request("POST", "/paper/render", json=paper)
+        name = r.headers.get("content-disposition", "").partition('filename="')[2].rstrip('"')
+        return r.content, name or "question_paper.docx"
+    _, _, render, schema, _ = _paper_backend()
+    model = schema.Paper.model_validate(paper)
+    return render.render_docx(model), render.file_name(model)

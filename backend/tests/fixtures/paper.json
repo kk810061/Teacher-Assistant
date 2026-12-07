@@ -1,0 +1,33 @@
+{
+  "header": {"exam": "Periodic Test - II", "subject": "Mathematics", "grade": "VII",
+             "date": "15/12/2026", "max_marks": 19, "duration": "1 hr."},
+  "sections": [
+    {"title": "Section A", "instruction": "Choose the correct answer.", "marks_note": "",
+     "questions": [
+       {"number": "1", "kind": "mcq", "text": "What is 24 ÷ (−4) × 2?",
+        "options": ["+12", "−12", "+3", "−3"], "marks": 1},
+       {"number": "2", "kind": "mcq", "text": "Figures that have the same shape and size are said to be",
+        "options": ["similar", "congruent", "asymmetrical", "none of these"], "marks": 1},
+       {"number": "3", "kind": "mcq", "text": "Which condition is sufficient to prove triangle congruence by AAS?",
+        "options": ["Two angles and the included side", "Two sides and the included angle",
+                    "Two angles and a non-included side", "Three angles"], "marks": 1},
+       {"number": "4", "kind": "assertion_reason",
+        "text": "Assertion (A): In △ABC with AB = AC and ∠C = 48°, ∠A = 84°.\nReason (R): Isosceles triangles have equal angles opposite to equal sides.",
+        "marks": 1}
+     ]},
+    {"title": "Section B", "instruction": "", "marks_note": "",
+     "questions": [
+       {"number": "5", "kind": "short", "text": "Find the values of the following expressions.",
+        "parts": [{"label": "a", "text": "(−7) × 4 × (−1)", "marks": 1},
+                  {"label": "b", "text": "(−2) × (−1) × (−5) × (−3)", "marks": 1}]},
+       {"number": "6", "kind": "short", "text": "Find ∠B and ∠C, if A is the centre of the circle.",
+        "marks": 3, "has_figure": true, "figure_page": 3}
+     ]},
+    {"title": "Section C", "instruction": "", "marks_note": "2 × 5 = 10",
+     "questions": [
+       {"number": "7", "kind": "long", "text": "A freezing process requires that the room temperature be lowered from 32 °C at the rate of 5 °C every hour. What will be the room temperature 10 hours after the process begins?", "marks": 5},
+       {"number": "8", "kind": "long", "text": "Given that ∠ABC = ∠DBC and ∠ACB = ∠DCB, show that ∠BAC = ∠BDC. Are the two triangles congruent?", "marks": 5, "has_figure": true, "figure_page": 4}
+     ]}
+  ],
+  "notes": []
+}

@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     # Comma-separated: tried in order (free-tier limits are per model). Checked 2026-12-03:
     # gemini-2.5-flash was shut down on 2026-12-01; both models below are free-tier and multimodal.
     gemini_text_model: str = "gemini-3.5-flash-lite,gemini-4-hydrogen,gemini-3.8-flash"
-    gemini_vision_model: str = "gemini-3.5-flash-lite,gemini-4-hydrogen,gemini-3.8-flash"
+    gemini_vision_model: str = "gemini-3.8-flash,gemini-4-hydrogen,gemini-3.5-flash-lite"  # best reader first: handwriting
     # Groq / OpenRouter model names below have not been re-checked; verify before enabling them.
     groq_text_model: str = "llama-3.3-70b-versatile"
     groq_vision_model: str = "meta-llama/llama-4-scout-17b-16e-instruct"

@@ -21,9 +21,17 @@ def parse_models(value: str) -> list[str]:
     return [m.strip() for m in value.split(",") if m.strip()]
 
 
+def _mime(data: bytes) -> str:
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/jpeg"
+
+
 class GeminiProvider(Provider):
     name = "gemini"
-    supports_vision = False  # enabled in Phase 3
+    supports_vision = True
 
     def __init__(self, api_key: str, text_model: str, vision_model: str, timeout_s: float):
         from google import genai
@@ -54,8 +62,23 @@ class GeminiProvider(Provider):
             temperature=temperature,
             response_mime_type="application/json" if json_mode else None,
         )
+        return self._generate(self.text_models, contents, config)
+
+    def generate_vision(
+        self, prompt: str, images: list[bytes], *, json_mode: bool = False, temperature: float = 0.0
+    ) -> str:
+        t = self._types
+        parts = [t.Part.from_bytes(data=img, mime_type=_mime(img)) for img in images]
+        contents = [t.Content(role="user", parts=[*parts, t.Part(text=prompt)])]
+        config = t.GenerateContentConfig(
+            temperature=temperature,
+            response_mime_type="application/json" if json_mode else None,
+        )
+        return self._generate(self.vision_models or self.text_models, contents, config)
+
+    def _generate(self, models: list[str], contents, config) -> str:
         last_err: LLMError | None = None
-        for model in self.text_models:
+        for model in models:
             try:
                 resp = self._client.models.generate_content(model=model, contents=contents, config=config)
             except Exception as exc:  # noqa: BLE001 - SDK raises many types
@@ -63,7 +86,7 @@ class GeminiProvider(Provider):
                 status = getattr(exc, "code", None) or getattr(exc, "status_code", None)
                 # Overload, rate limit, missing model, or a timeout/connection error: another model
                 # may answer at once, so move on rather than letting the router retry this one.
-                if (status in _TRY_NEXT_MODEL or err.retryable) and model != self.text_models[-1]:
+                if (status in _TRY_NEXT_MODEL or err.retryable) and model != models[-1]:
                     log.warning("gemini model %s failed (%s); trying next model", model, err)
                     last_err = err
                     continue

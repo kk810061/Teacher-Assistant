@@ -32,6 +32,7 @@ python-multipart==0.0.34
 # Question paper (Feature 2)
 pillow==13.0.0
 docxtpl==0.20.2
+docxcompose==2.2.0  # docxtpl sub-documents (the question body)
 python-docx==1.2.0
 
 # Dev

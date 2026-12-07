@@ -10,3 +10,6 @@ backend/data/syllabus/**
 !backend/data/syllabus/**/
 !backend/data/syllabus/**/book.json
 *.log
+
+# Real school papers and photos used for testing: keep out of git
+Format and Samples/

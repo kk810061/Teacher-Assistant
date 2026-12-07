@@ -3,7 +3,7 @@
 Two independent tools on free LLM APIs:
 
 1. **Teacher chat** (done): one chat for teachers over the preloaded Maths textbooks (NCERT Ganita Prakash, Classes 6–8). Depending on the message it explains a doubt or writes new questions (practice, MCQ, case-study, tests) in the textbook's style, with class/chapter/section/page citations. Pick the class and chapter in the sidebar (on phones, open it with the arrow at the top left).
-2. **Question Paper generator** (next): photos of question pages → formatted Word paper from your template.
+2. **Question paper generator** (done): photos of a handwritten paper → the school's Word format. Switch to it with **Question paper** at the top of the sidebar.
 
 Stack: Streamlit app (runs the backend code in-process; an optional FastAPI server exposes the same features over HTTP), local `sentence-transformers` embeddings, Chroma vector DB, LLM calls through a fallback router over Gemini → Groq → OpenRouter free tiers.
 
@@ -15,7 +15,7 @@ python -m venv .venv
 copy .env.example .env   # then add at least one API key
 ```
 
-Free keys: [Gemini](https://aistudio.google.com/apikey), [Groq](https://console.groq.com/keys), [OpenRouter](https://openrouter.ai/keys). Providers without a key are skipped. Gemini tries `gemini-3.5-flash-lite` (fast; 500 requests/day on the free tier), then `gemini-4-hydrogen` (20/day), then `gemini-3.8-flash` (free-tier limits and overload are per model) (`gemini-2.5-flash` was shut down on 2026-12-01).
+Free keys: [Gemini](https://aistudio.google.com/apikey), [Groq](https://console.groq.com/keys), [OpenRouter](https://openrouter.ai/keys). Providers without a key are skipped. Gemini tries `gemini-3.5-flash-lite` (fast; 500 requests/day on the free tier), then `gemini-4-hydrogen` (20/day), then `gemini-3.8-flash` (free-tier limits and overload are per model) (`gemini-2.5-flash` was shut down on 2026-12-01). Reading photos uses the same models in the opposite order (`GEMINI_VISION_MODEL`): the strongest reader first, since handwriting needs it, falling back to the others when it's busy.
 
 ## Ingest the textbooks (admin)
 
@@ -77,6 +77,22 @@ What gets deployed: the code plus the prebuilt database in `backend/data/chroma/
 
 What to expect: the app sleeps after 12 hours without visitors and wakes on the next visit (the first answer is slow while the embedding model loads). All users share one Gemini key, so heavy use hits free-tier rate limits sooner; the app then falls back to the next model.
 
+## Question paper generator
+
+1. **Photos**: add the pages (JPG/PNG, up to 10), turn each upright and put them in order. "Read the pages" sends them to Gemini in one call, which returns the header, sections, questions, options, sub-parts and marks as JSON (`backend/app/paper/extract.py`). It's told to skip struck-out text, join questions that run across pages, write maths in Unicode, mark words it can't read with `[?]` and flag questions with a drawing.
+2. **Review** (required: handwriting gets misread): the photos beside every field that was read. Fix wording, marks, numbering, options and sub-parts; "Marks for every question here" fills a whole section at once. Automatic checks (`backend/app/paper/validate.py`) run after every edit:
+   - errors block the download: marks missing, question marks not adding up to Max. Marks, a question number used twice, empty questions;
+   - warnings don't: skipped numbers, MCQs without 4 options, a section note like "5 × 3 = 15" that doesn't match its questions, unreadable words, figures to paste, empty header fields.
+3. **Download** the `.docx`, typeset by `backend/app/paper/render.py` into `backend/app/paper/templates/school_paper.docx`: the school header (Pages is counted by Word, Max. Marks defaults to the questions' total, "P-T 2" becomes "PERIODIC TEST - II (2026-2027)"), then the sections with numbers hanging on the left, marks on the right, short MCQ options across one line and longer ones two per line. Diagrams aren't copied: each question with a figure gets a marked space to paste it in Word.
+
+The template is built from the school's header file. If the school changes it, rebuild it from `backend/`:
+
+```powershell
+..\.venv\Scripts\python -m app.paper.make_template "path	o\School Exam Header.docx"
+```
+
+Nothing is saved: the photos and the paper being reviewed live in the browser session until the page is reloaded.
+
 ## Tests and retrieval eval
 
 ```powershell
@@ -87,4 +103,4 @@ What to expect: the app sleeps after 12 hours without visitors and wakes on the 
 
 ## Privacy note
 
-Free tiers (notably Gemini's) may use submitted content for training. Syllabus excerpts and, later, exam questions are sent to these providers. A local-model provider can be added behind the same router if that's not acceptable.
+Free tiers (notably Gemini's) may use submitted content for training. Syllabus excerpts and photos of exam papers are sent to these providers (the paper page says so). Leave students' names and other personal details out of the photos. A local-model provider can be added behind the same router if that's not acceptable.

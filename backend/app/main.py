@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .llm.router import get_llm
+from .paper.router import router as paper_router
 from .rag.router import router as rag_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -40,6 +41,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(rag_router)
+app.include_router(paper_router)
 
 
 @app.get("/health")
