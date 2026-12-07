@@ -21,6 +21,7 @@ import mobile_ui
 CSS = """
 /* ---- design tokens (light, dark) ---- */
 .stApp {
+  --mta-bg: light-dark(#FFFFFF, #000000);
   --mta-primary: light-dark(#004AC6, #8CA8FF);
   --mta-surface-low: light-dark(#FAFAFA, #0A0A0A);
   --mta-surface: light-dark(#F4F4F5, #141414);
@@ -39,8 +40,13 @@ CSS = """
 
 /* ---- top context bar ---- */
 .block-container { padding-top: 3.25rem; }
-.topbar { display: flex; align-items: center; gap: 0.75rem; padding: 0 0 0.75rem;
+.topbar { display: flex; align-items: center; gap: 0.75rem; padding: 0.5rem 0 0.75rem;
   margin-bottom: 1.75rem; border-bottom: 1px solid var(--mta-outline); }
+/* the scope bar stays pinned under the app header while the conversation scrolls */
+[data-testid="stElementContainer"]:has(.topbar) { position: sticky; top: 3.75rem; z-index: 50;
+  background: var(--mta-bg);
+  /* also cover list numbers that sit just outside the text column (shadows never add a scrollbar) */
+  box-shadow: -3rem 0 0 var(--mta-bg), 3rem 0 0 var(--mta-bg); }
 .topbar .brand { display: none; align-items: center; gap: 0.4rem; font-family: var(--mta-head);
   font-weight: 600; font-size: 1rem; }
 .scope-pill { display: inline-flex; align-items: center; gap: 0.45rem; min-width: 0; max-width: 100%;
@@ -57,9 +63,8 @@ CSS = """
 .brand .mi { color: var(--mta-primary); font-size: 1.25rem; }
 .side-label { font-size: 0.6875rem; font-weight: 500; letter-spacing: 0.4px; text-transform: uppercase;
   color: var(--mta-muted); margin: 0 0 0.25rem; }
-.side-note { font-size: 0.75rem; color: var(--mta-muted); margin: 0 0 0.75rem; line-height: 1.35; }
 .side-rule { border-top: 1px solid var(--mta-outline); margin: 1.25rem 0 1rem; }
-.side-foot { border-top: 1px solid var(--mta-outline); margin-top: 1.25rem; padding-top: 0.9rem;
+.side-foot { margin-top: 0.75rem;
   font-size: 0.75rem; color: var(--mta-muted); }
 [data-testid="stSidebar"] [data-testid="stWidgetLabel"] p { font-size: 0.75rem; font-weight: 500;
   color: var(--mta-muted); }
@@ -97,9 +102,14 @@ CSS = """
   .st-key-new_chat button { min-height: 2.75rem; }
 }
 
-/* dropdowns are pick-only (no typing): hand pointer, no text cursor */
-[data-testid="stSelectbox"] input, [data-testid="stSelectbox"] [data-baseweb="select"] > div {
-  cursor: pointer !important; caret-color: transparent; }
+/* dropdowns are pick-only (no typing): the "Open" arrow button is stretched over the whole box, so a
+   tap never lands in the text field (no text cursor, no selection handles, no keyboard on phones) */
+[data-testid="stSelectbox"] [role="group"] { position: relative; }
+[data-testid="stSelectbox"] input { pointer-events: none; user-select: none; -webkit-user-select: none;
+  caret-color: transparent; }
+[data-testid="stSelectbox"] [role="group"] > button { position: absolute; inset: 0; width: 100%;
+  display: flex; justify-content: flex-end; align-items: center; padding-right: 0.6rem;
+  background: transparent; cursor: pointer; }
 
 /* ---- conversation ---- */
 [data-testid^="stChatMessageAvatar"] { display: none; }
@@ -211,8 +221,7 @@ BRAND = '<span class="mi">menu_book</span><span>Maths Assistant</span>'
 # ---- sidebar: textbook scope ---------------------------------------------------------
 with st.sidebar:
     st.markdown(f'<div class="brand">{BRAND}</div>'
-                '<div class="side-label">Textbook scope</div>'
-                '<div class="side-note">Answers stay strictly within your selected chapter.</div>',
+                '<div class="side-label" style="margin-bottom:0.75rem">Textbook scope</div>',
                 unsafe_allow_html=True)
     st.selectbox(
         "Class", ["All classes", *[g["grade"] for g in catalog]], key="grade_choice",
@@ -250,6 +259,9 @@ chapter = chapter if grade and chapter in by_key else None
 
 # ---- conversation ---------------------------------------------------------------------
 _CITE = re.compile(r"\[(\d{1,2})\]")
+# "Offer: Would you like the answer key?" (plus any rule just above it) -> just the question.
+_OFFER = re.compile(r"(?:^[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*\n\s*)?^[ \t]*[*_]*Offer[*_]*\s*:[*_]*[ \t]*",
+                    re.IGNORECASE | re.MULTILINE)
 # Difficulty markers the model writes: **(Easy)**, (Medium), **Hard**, (Easy, 2 marks)
 _LEVEL = re.compile(r"\*\*\(?(Easy|Medium|Hard)\)?\*\*|\((Easy|Medium|Hard)(?:\s*[,;]\s*([^)]*))?\)")
 
@@ -264,6 +276,7 @@ def show_answer(text: str):
     """Answer markdown with [n] citations in mono accent and difficulty markers as small tags."""
     # The answer is model output: neutralise anything tag-like, but keep maths such as x < 5.
     safe = re.sub(r"<(?=[A-Za-z/!?])", "&lt;", text)
+    safe = _OFFER.sub("", safe)  # the model sometimes labels its closing question "Offer:"
     safe = _LEVEL.sub(_level_tag, safe)
     st.markdown(_CITE.sub(r'<span class="cite">[\1]</span>', safe), unsafe_allow_html=True)
 
@@ -349,10 +362,8 @@ with history_box:
                       type="secondary" if c["id"] == st.session_state.current_chat else "tertiary")
             st.button("", icon=":material/delete:", key=f"del_{c['id']}", help="Delete this chat",
                       on_click=chat_store.delete_chat, args=(c["id"],), type="tertiary")
-    st.markdown('<div class="side-foot">'
-                + ("Saved locally in this browser." if chats else
-                   "Your chats are saved locally in this browser and will appear here.")
-                + "</div>", unsafe_allow_html=True)
+    if not chats:
+        st.markdown('<div class="side-foot">Your chats will appear here.</div>', unsafe_allow_html=True)
 
 chat_store.sync()
 mobile_ui.mount()

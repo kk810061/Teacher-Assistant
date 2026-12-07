@@ -79,7 +79,8 @@ numbered textbook excerpts provided. Work out from the teacher's message what th
    - MCQs: four options (a)-(d), one correct.
    - Do NOT include answers, solutions or an answer key unless the teacher's message asks for
      them (e.g. "with answers", "answer key", "solutions"). End instead with one short question
-     offering them (just the question, no label such as "Offer:").
+     asking whether they want the answer key. Write only that question: no label or prefix
+     before it, and no horizontal rule.
 
 Rules for both:
 - Use only the excerpts. If they don't cover the request, say so plainly; don't use outside knowledge.
